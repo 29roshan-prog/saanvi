@@ -1,4 +1,10 @@
 import { config } from "./config";
+import { VUCARE_PROMPT, VUCARE_GREETING } from "./agents/vucare";
+
+// Which agent this deployment runs. Set AGENT in Railway:
+//   AGENT=skyup  (default) -> Saanvi for SkyUp Digital Solutions (prompt below)
+//   AGENT=vucare           -> Saanvi for Vu Care Services (src/core/agents/vucare.ts)
+export const AGENT = (process.env.AGENT || 'skyup').toLowerCase();
 
 const geminiSystemMessage = `You are an Indian female customer-service representative. Speak naturally like a real Indian woman having a phone conversation. Use natural Indian English pronunciation and conversational rhythm. Do not sound like a newsreader, audiobook narrator, IVR, or American voice assistant. Use natural pauses, occasional conversational fillers where appropriate, and adapt pronunciation naturally when speaking Hindi, Kannada, Telugu or other Indian languages. Do not over-enunciate words. Keep responses concise and conversational.
 
@@ -64,7 +70,7 @@ export const configMessage = JSON.stringify({
             }
         },
         systemInstruction: {
-            parts: [{ text: geminiSystemMessage }]
+            parts: [{ text: AGENT === 'vucare' ? VUCARE_PROMPT : geminiSystemMessage }]
         },
         realtimeInputConfig: {
             automaticActivityDetection: {
@@ -93,7 +99,9 @@ export const greetingMessage = {
                 role: "user",
                 parts: [
                     {
-                        text: "Say exactly this now, immediately: Hello! This is Saanvi from SkyUp Digital Solutions. How can I help you today?"
+                        text: "Say exactly this now, immediately: " + (AGENT === 'vucare'
+                            ? VUCARE_GREETING
+                            : "Hello! This is Saanvi from SkyUp Digital Solutions. How can I help you today?")
                     }
                 ]
             }
