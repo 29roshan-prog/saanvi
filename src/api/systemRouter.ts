@@ -4,6 +4,7 @@ import { Router } from "express";
 import { Request, Response } from "express";
 import { getServerDomain } from "../utils/ngrokUtils";
 import { config } from "../core/config";
+import { DEFAULT_AGENT, AGENTS } from "../core/geminiConfig";
 
 export const systemRouter = Router();
 
@@ -19,7 +20,9 @@ systemRouter.get('/', async (_req: Request, res: Response) => {
 systemRouter.get('/health', (_req: Request, res: Response) => {
     res.json({
         "status": "healthy",
-        "service": "teler-gemini-node-bridge"}
+        "service": "teler-gemini-node-bridge",
+        "defaultAgent": DEFAULT_AGENT,
+        "agents": AGENTS}
     )
 });
 
