@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { recordCall } from '../../core/costStore';
+import { markCallEnded } from '../../core/callState'; // +++ added: instant "Disconnected"
 
 export const webhookRouter = Router();
 
@@ -14,6 +15,7 @@ webhookRouter.post('/receiver', (req: Request, res: Response) => {
             const d = data.data;
             const durSec = (d.duration || 0) / 1000;
             recordCall(d.call_id || '', d.to || '', durSec);
+            markCallEnded(); // +++ added: flip frontend to "Disconnected" immediately on hangup
         }
     } catch (e) {
         console.log('[webhook] error', e);
