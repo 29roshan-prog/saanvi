@@ -1,98 +1,100 @@
 /**
- * Smoothing / Blur — a low-pass filter
- */
-class BiquadLowPass {
-    private b0: number; private b1: number; private b2: number;
-    private a1: number; private a2: number;
-    private x1: number; private x2: number; private y1: number; private y2: number;
-
-    constructor(sampleRate: number, cutoffFreq: number, Q = Math.SQRT1_2) {
-        const w0 = 2 * Math.PI * cutoffFreq / sampleRate;
-        const cosW0 = Math.cos(w0);
-        const alpha = Math.sin(w0) / (2 * Q);
-
-        const b0 = (1 - cosW0) / 2, b1 = 1 - cosW0, b2 = (1 - cosW0) / 2;
-        const a0 = 1 + alpha, a1 = -2 * cosW0, a2 = 1 - alpha;
-
-        this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0;
-        this.a1 = a1 / a0; this.a2 = a2 / a0;
-        this.x1 = 0; this.x2 = 0; this.y1 = 0; this.y2 = 0;
-    }
-
-    process(x0: number): number {
-        const y0 = this.b0 * x0 + this.b1 * this.x1 + this.b2 * this.x2
-            - this.a1 * this.y1 - this.a2 * this.y2;
-        this.x2 = this.x1;
-        this.x1 = x0;
-        this.y2 = this.y1;
-        this.y1 = y0;
-        return y0;
-    }
-
-    reset(): void {
-        this.x1 = 0; this.x2 = 0; this.y1 = 0; this.y2 = 0;
-    }
-}
-
-/**
- * Rational resampler: 24000 Hz (Gemini output) -> 16000 Hz (Teler stream).
- * 24000 * L/M = 24000 * 2/3 = 16000.
- * Pipeline per input sample: upsample x2 (zero-stuff, gain L) -> low-pass -> decimate x3.
- * Filter state and decimation phase persist across chunks so streaming stays aligned.
+ * High-quality streaming resampler: 24000 Hz (Gemini output) -> 16000 Hz (Teler stream).
+ *
+ * Ratio = 2/3, done as upsample x2 (zero-stuff) -> linear-phase low-pass FIR -> decimate x3,
+ * all at a 48000 Hz operating rate.
+ *
+ * Why FIR (not IIR biquads): a windowed-sinc FIR is linear phase, so it does not
+ * smear speech transients the way a cascade of IIR biquads does. IIR cascades also
+ * overshoot on loud input and hit the output clamp, which produces a metallic /
+ * "robotic" timbre. This filter has controlled overshoot and a little headroom.
+ *
+ * The FIR delay line and the decimation phase persist across chunks, so streaming
+ * audio stays continuous and aligned (no clicks at chunk boundaries).
  */
 export class AudioProcessor {
-    private inputRate: number;
-    private outputRate: number;
-    private L: number; // upsample factor
-    private M: number; // decimate factor
-    private filters: BiquadLowPass[];
-    private decimPhase: number;
+    private readonly inputRate = 24000;
+    private readonly outputRate = 16000;
+    private readonly L = 2;   // upsample factor
+    private readonly M = 3;   // decimate factor  (24000 * 2 / 3 = 16000)
+    private readonly headroom = 0.98; // guard against clamp distortion on loud peaks
+
+    private readonly coeffs: Float64Array;
+    private readonly N: number;        // number of taps
+    private readonly hist: Float64Array; // circular delay line at the 48 kHz operating rate
+    private pos = 0;
+    private opIndex = 0;   // running index of operating-rate samples (for decimation phase)
 
     constructor() {
-        this.inputRate = 24000;   // Gemini output sample rate
-        this.outputRate = 16000;  // Teler stream sample rate (CallFlow.stream sampleRate: '16k')
-        this.L = 2;               // FIX: was 1. 24000 * 2 / 3 = 16000 (was producing 8000 Hz)
-        this.M = 3;               // 24000 * 2 / 3 = 16000
-
-        const operatingRate = this.inputRate * this.L; // 48000 Hz
-        // Cutoff below output Nyquist (8000 Hz) to kill both imaging and aliasing.
-        const cutoff = (this.outputRate / 2) * 0.9;    // ~7200 Hz
-
-        // 4 cascaded biquads = steeper roll-off
-        this.filters = [1, 2, 3, 4].map(() => new BiquadLowPass(operatingRate, cutoff));
-
-        this.decimPhase = 0;
+        const opRate = this.inputRate * this.L; // 48000 Hz
+        const cutoff = 7000;                     // below output Nyquist (8000 Hz)
+        this.coeffs = AudioProcessor.designLowpass(opRate, cutoff, 127, this.L);
+        this.N = this.coeffs.length;
+        this.hist = new Float64Array(this.N);
     }
 
-    // Clear filter memory + phase. Call on interruption / new call so a cut-off
-    // word's tail doesn't bleed into the next utterance.
+    /** Windowed-sinc low-pass. DC gain is set to L to compensate zero-stuffing. */
+    private static designLowpass(fs: number, fc: number, taps: number, dcGain: number): Float64Array {
+        const N = taps % 2 === 0 ? taps + 1 : taps; // odd -> exact symmetry / integer group delay
+        const c = (N - 1) / 2;
+        const h = new Float64Array(N);
+        const wc = 2 * Math.PI * (fc / fs);
+        let sum = 0;
+        for (let n = 0; n < N; n++) {
+            const k = n - c;
+            const sinc = k === 0 ? wc / Math.PI : Math.sin(wc * k) / (Math.PI * k);
+            // Blackman window — strong stopband, low ripple.
+            const w = 0.42 - 0.5 * Math.cos((2 * Math.PI * n) / (N - 1)) + 0.08 * Math.cos((4 * Math.PI * n) / (N - 1));
+            h[n] = sinc * w;
+            sum += h[n];
+        }
+        const g = dcGain / sum; // normalize DC gain to L
+        for (let n = 0; n < N; n++) h[n] *= g;
+        return h;
+    }
+
+    private push(x: number): void {
+        this.hist[this.pos] = x;
+        this.pos = (this.pos + 1) % this.N;
+    }
+
+    private dot(): number {
+        // Convolve coeffs with the delay line (newest sample is at pos-1).
+        let acc = 0;
+        let idx = (this.pos - 1 + this.N) % this.N;
+        for (let k = 0; k < this.N; k++) {
+            acc += this.coeffs[k] * this.hist[idx];
+            idx = (idx - 1 + this.N) % this.N;
+        }
+        return acc;
+    }
+
+    /** Clear filter memory + phase (call on interruption / new call). */
     reset(): void {
-        for (const f of this.filters) f.reset();
-        this.decimPhase = 0;
+        this.hist.fill(0);
+        this.pos = 0;
+        this.opIndex = 0;
     }
 
     // Name kept as downsample() so streamHandlers.ts needs no change.
     downsample(audioData: Buffer): Buffer {
-        // Alignment-safe read: Buffer.concat can land on an odd byteOffset, and
+        // Alignment-safe read: Buffer.concat can land on an odd byteOffset and
         // `new Int16Array(buf.buffer, buf.byteOffset, …)` throws on odd offsets.
-        // That throw was being swallowed upstream and dropping audio (gaps/breaks).
-        const n = audioData.length >> 1; // number of 16-bit samples
+        const n = audioData.length >> 1; // 16-bit sample count
         const out: number[] = [];
 
         for (let i = 0; i < n; i++) {
             const s = audioData.readInt16LE(i * 2) / 32768; // Int16 -> Float (-1..1)
 
-            // Upsample by L via zero-stuffing; scale non-zero sample by L to keep level.
             for (let p = 0; p < this.L; p++) {
-                let v = (p === 0) ? s * this.L : 0;
+                this.push(p === 0 ? s : 0); // zero-stuff upsample (gain is baked into the filter)
 
-                for (const f of this.filters) v = f.process(v);
-
-                if (this.decimPhase === 0) {
-                    const clamped = Math.max(-1, Math.min(1, v));
-                    out.push(Math.round(clamped * 32767));
+                if (this.opIndex % this.M === 0) {
+                    let v = this.dot() * this.headroom;
+                    if (v > 1) v = 1; else if (v < -1) v = -1;
+                    out.push(Math.round(v * 32767));
                 }
-                this.decimPhase = (this.decimPhase + 1) % this.M;
+                this.opIndex++;
             }
         }
 
