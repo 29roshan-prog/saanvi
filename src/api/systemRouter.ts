@@ -5,6 +5,7 @@ import { Request, Response } from "express";
 import { getServerDomain } from "../utils/ngrokUtils";
 import { config } from "../core/config";
 import { DEFAULT_AGENT, AGENTS } from "../core/geminiConfig";
+import { COMPANIES } from "../core/agents";
 
 export const systemRouter = Router();
 
@@ -33,6 +34,11 @@ systemRouter.get('/ngrok-status', async (_req: Request, res: Response) => {
         "current_ngrok_url": currentNgrokURL ? `https://${currentNgrokURL}` : false,
         "fallback_domain": config.serverDomain
     })
+});
+
+// Companies Saanvi can call for - the dashboard builds its picker from this.
+systemRouter.get('/agents', (_req: Request, res: Response) => {
+    res.json({ default: DEFAULT_AGENT, agents: COMPANIES.map((c) => ({ id: c.id, label: c.label })) });
 });
 
 systemRouter.get('/costs', (_req: Request, res: Response) => { res.json(getCosts()); });
