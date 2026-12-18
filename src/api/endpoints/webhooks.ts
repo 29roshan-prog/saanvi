@@ -1,24 +1,28 @@
 import { Router, Request, Response } from 'express';
-import { recordCall } from '../../core/costStore';
-import { markCallEnded } from '../../core/callState'; // +++ added: instant "Disconnected"
+import { recordFromWebhook } from '../../core/costStore';
+import { markCallEnded } from '../../core/callState';
 
 export const webhookRouter = Router();
 
-// FreJun posts call lifecycle events here. We only use call.completed to log
-// the call's cost for the dashboard. (No Supabase, no lead extraction.)
+// FreJun posts call lifecycle events here. On call completion we end the call in the
+// UI and attach FreJun's call id to the cost entry (the cost itself is measured by our
+// own call timer, so it is recorded even if this payload's shape differs).
 webhookRouter.post('/receiver', (req: Request, res: Response) => {
-    const data = req.body;
-    console.log("--------Webhook Payload--------");
-    console.log(JSON.stringify(data, null, 2));
+    const body = req.body || {};
+    console.log('--------Webhook Payload--------');
+    console.log(JSON.stringify(body, null, 2));
     try {
-        if (data && data.event === 'call.completed' && data.data) {
-            const d = data.data;
-            const durSec = (d.duration || 0) / 1000;
-            recordCall(d.call_id || '', d.to || '', durSec);
-            markCallEnded(); // +++ added: flip frontend to "Disconnected" immediately on hangup
+        const d = body.data || body;
+        const event = String(body.event || body.type || d.event || d.status || '').toLowerCase();
+        if (/complete|ended|hangup|disconnect/.test(event)) {
+            markCallEnded(); // records the call from our timer if it was live
+            // FreJun's `duration` is in milliseconds (as the original code assumed).
+            const ms = Number(d.duration ?? d.duration_ms ?? 0);
+            const sec = ms ? ms / 1000 : Number(d.duration_sec ?? d.call_duration ?? 0);
+            recordFromWebhook(String(d.call_id || d.callId || ''), String(d.to || d.to_number || ''), sec || 0);
         }
     } catch (e) {
         console.log('[webhook] error', e);
     }
-    res.send({ msg: "Received webhooks" });
+    res.send({ msg: 'Received webhooks' });
 });
