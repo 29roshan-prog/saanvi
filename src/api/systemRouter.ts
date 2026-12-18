@@ -1,5 +1,5 @@
 import { getCosts } from '../core/costStore';
-import { getCallState } from '../utils/streamHandlers'; // +++ added
+import { getCallState } from '../core/callState'; // +++ added (standalone module — no import cycle)
 import { Router } from "express";
 import { Request, Response } from "express";
 import { getServerDomain } from "../utils/ngrokUtils";
