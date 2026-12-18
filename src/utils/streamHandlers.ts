@@ -107,8 +107,11 @@ export const remoteStreamHandler = () => {
                             return [_flush_buffer(), StreamOP.RELAY];
                         }
                     } else if (serverContent?.interrupted) {
-                        console.debug("Interrupted, clear buffer..");
+                        // Caller barged in: drop everything queued and tell Teler to
+                        // flush its playback buffer, so Saanvi goes silent instantly.
+                        console.debug("Interrupted by caller — clearing playback..");
                         messageBuffer.length = 0;
+                        audioProcessor.reset(); // +++ so the cut-off word's tail doesn't bleed into the next reply
                         return [JSON.stringify({ "type": "clear" }), StreamOP.RELAY];
                     } else if (serverContent?.generationComplete || serverContent?.turnComplete) {
                         console.debug("Agent generation completed..");
