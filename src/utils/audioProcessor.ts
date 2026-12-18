@@ -28,6 +28,10 @@ class BiquadLowPass {
         this.y1 = y0;
         return y0;
     }
+
+    reset(): void {
+        this.x1 = 0; this.x2 = 0; this.y1 = 0; this.y2 = 0;
+    }
 }
 
 /**
@@ -45,10 +49,10 @@ export class AudioProcessor {
     private decimPhase: number;
 
     constructor() {
-        this.inputRate = 24000;  // Gemini output sample rate
-        this.outputRate = 8000; // Teler stream sample rate (sample_rate: "16k")
-        this.L = 1;
-        this.M = 3;              // 24000 * 2 / 3 = 16000
+        this.inputRate = 24000;   // Gemini output sample rate
+        this.outputRate = 16000;  // Teler stream sample rate (CallFlow.stream sampleRate: '16k')
+        this.L = 2;               // FIX: was 1. 24000 * 2 / 3 = 16000 (was producing 8000 Hz)
+        this.M = 3;               // 24000 * 2 / 3 = 16000
 
         const operatingRate = this.inputRate * this.L; // 48000 Hz
         // Cutoff below output Nyquist (8000 Hz) to kill both imaging and aliasing.
@@ -60,17 +64,23 @@ export class AudioProcessor {
         this.decimPhase = 0;
     }
 
+    // Clear filter memory + phase. Call on interruption / new call so a cut-off
+    // word's tail doesn't bleed into the next utterance.
+    reset(): void {
+        for (const f of this.filters) f.reset();
+        this.decimPhase = 0;
+    }
+
     // Name kept as downsample() so streamHandlers.ts needs no change.
     downsample(audioData: Buffer): Buffer {
-        const int16 = new Int16Array(
-            audioData.buffer,
-            audioData.byteOffset,
-            Math.floor(audioData.length / 2)
-        );
+        // Alignment-safe read: Buffer.concat can land on an odd byteOffset, and
+        // `new Int16Array(buf.buffer, buf.byteOffset, …)` throws on odd offsets.
+        // That throw was being swallowed upstream and dropping audio (gaps/breaks).
+        const n = audioData.length >> 1; // number of 16-bit samples
         const out: number[] = [];
 
-        for (let i = 0; i < int16.length; i++) {
-            const s = int16[i] / 32768; // Int16 -> Float (-1..1)
+        for (let i = 0; i < n; i++) {
+            const s = audioData.readInt16LE(i * 2) / 32768; // Int16 -> Float (-1..1)
 
             // Upsample by L via zero-stuffing; scale non-zero sample by L to keep level.
             for (let p = 0; p < this.L; p++) {
