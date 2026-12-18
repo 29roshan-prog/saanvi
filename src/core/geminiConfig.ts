@@ -69,11 +69,17 @@ export const configMessage = JSON.stringify({
         realtimeInputConfig: {
             automaticActivityDetection: {
                 disabled: false,
-                startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
+                // HIGH = detect the caller starting to speak quickly, so barge-in
+                // actually interrupts Saanvi (LOW barely fires on a phone line).
+                startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+                // LOW = patient about deciding the caller finished, so Saanvi does
+                // not cut them off mid-sentence.
                 endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
-                prefixPaddingMs: 150,
+                // A bit more lead-in so the caller's first word isn't clipped when they interrupt.
+                prefixPaddingMs: 300,
                 silenceDurationMs: 500
             },
+            // Interrupt Saanvi the moment the caller starts talking.
             activityHandling: "START_OF_ACTIVITY_INTERRUPTS"
         }
     }
