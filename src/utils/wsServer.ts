@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { IncomingMessage } from 'http';
 import { Socket } from 'net';
 import { StreamConnector, StreamType } from '@frejun/teler';
-import { callStreamHandler, remoteStreamHandler, resetConf, resetTranscript } from './streamHandlers';
+import { callStreamHandler, remoteStreamHandler, resetConf, resetRemoteAudio, resetTranscript } from './streamHandlers';
 import { config as cfg } from '../core/config';
 
 export const wss = new WebSocketServer({ noServer: true });
@@ -22,6 +22,8 @@ wss.on('connection', async (callWs: WebSocket) => {
     console.log('Teler connected to WebSocket');
     resetConf();
     resetTranscript();
+    resetRemoteAudio();
+    callWs.on('close', () => resetRemoteAudio()); // also writes the debug WAVs when AUDIO_DEBUG=1
     remoteWsURL = await connector.bridgeStream(callWs as any);
 });
 
