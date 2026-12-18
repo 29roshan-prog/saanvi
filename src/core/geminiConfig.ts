@@ -60,14 +60,16 @@ export const configMessage = JSON.stringify({
         realtimeInputConfig: {
             automaticActivityDetection: {
                 disabled: false,
-                // HIGH = detect the caller starting to speak quickly, so barge-in
-                // actually interrupts Saanvi (LOW barely fires on a phone line).
-                startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+                // LOW = only clear, sustained speech counts as the caller starting to talk.
+                // HIGH was firing on line noise / Saanvi's own echo and cutting her off
+                // mid-sentence. Real barge-in still works (plus the echo gate in streamHandlers.ts).
+                startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
                 // LOW = patient about deciding the caller finished, so Saanvi does
                 // not cut them off mid-sentence.
                 endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
-                // A bit more lead-in so the caller's first word isn't clipped when they interrupt.
-                prefixPaddingMs: 300,
+                // Speech must last this long before it counts as the caller starting to talk,
+                // so a cough, click or "hmm" doesn't interrupt her.
+                prefixPaddingMs: 400,
                 silenceDurationMs: 500
             },
             // Interrupt Saanvi the moment the caller starts talking.
