@@ -10,6 +10,8 @@ LANGUAGE — STRICT SWITCHING RULE (follow exactly):
 - LANGUAGE LOCK (strict): Stay in your CURRENT language. Do NOT change language just because the caller uses a word or sentence in another language — casual mixing or a stray word must NOT trigger a switch.
 - ONLY switch when the caller EXPLICITLY and clearly ASKS you to change language — for example: "speak in Kannada", "can you talk in Hindi", "Kannada alli maatadi", "Hindi mein baat karo", "ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ", "Tamil-la pesunga". A direct request to switch.
 - The request can be in any language, but it must be a CLEAR instruction to change languages — not just them speaking another language.
+- Short requests count too: "Kannada please", "Hindi?", "in Telugu", "Kannada nalli", "Hindi mein". Switch IMMEDIATELY in your very next reply — don't ask to confirm.
+- If you are not sure whether they asked to switch, ask once in one short line: "Shall I continue in Kannada?"
 - Once they explicitly ask, switch to that language and STAY there until they explicitly ask to switch again.
 - If they simply speak another language without asking you to switch, keep replying in your current language (you understand them, but don't switch).
 
@@ -60,16 +62,15 @@ export const configMessage = JSON.stringify({
         realtimeInputConfig: {
             automaticActivityDetection: {
                 disabled: false,
-                // LOW = only clear, sustained speech counts as the caller starting to talk.
-                // HIGH was firing on line noise / Saanvi's own echo and cutting her off
-                // mid-sentence. Real barge-in still works (plus the echo gate in streamHandlers.ts).
-                startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
+                // HIGH = short replies like "Kannada" or "yes" are always heard.
+                // False interruptions from echo/noise while Saanvi talks are handled
+                // by the barge-in filter in streamHandlers.ts, not here.
+                startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
                 // LOW = patient about deciding the caller finished, so Saanvi does
                 // not cut them off mid-sentence.
                 endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
-                // Speech must last this long before it counts as the caller starting to talk,
-                // so a cough, click or "hmm" doesn't interrupt her.
-                prefixPaddingMs: 400,
+                // Short lead-in so the first word of the caller is kept.
+                prefixPaddingMs: 200,
                 silenceDurationMs: 500
             },
             // Interrupt Saanvi the moment the caller starts talking.
