@@ -1,10 +1,19 @@
 import { config } from "./config";
 import { VUCARE_PROMPT, VUCARE_GREETING } from "./agents/vucare";
 
-// Which agent this deployment runs. Set AGENT in Railway:
-//   AGENT=skyup  (default) -> Saanvi for SkyUp Digital Solutions (prompt below)
-//   AGENT=vucare           -> Saanvi for Vu Care Services (src/core/agents/vucare.ts)
-export const AGENT = (process.env.AGENT || 'skyup').toLowerCase();
+// Agents. The dashboard picks one per call (initiate-call body: { agent: "vucare" }).
+// If a call doesn't say, AGENT in Railway is used (default: skyup).
+//   skyup  -> Saanvi for SkyUp Digital Solutions (prompt below)
+//   vucare -> Saanvi for Vu Care Services (src/core/agents/vucare.ts)
+export type AgentId = 'skyup' | 'vucare';
+export const AGENTS: AgentId[] = ['skyup', 'vucare'];
+// Tolerates "VuCare", " vucare ", "'vucare'", "vu-care" etc.
+export const normalizeAgent = (v: unknown): AgentId | null => {
+    const k = String(v ?? '').toLowerCase().replace(/[^a-z]/g, '');
+    return (AGENTS as string[]).includes(k) ? (k as AgentId) : null;
+};
+export const DEFAULT_AGENT: AgentId = normalizeAgent(process.env.AGENT) ?? 'skyup';
+console.log(`[agent] default agent: ${DEFAULT_AGENT}` + (process.env.AGENT ? ` (AGENT="${process.env.AGENT}")` : ' (AGENT not set)'));
 
 const geminiSystemMessage = `You are an Indian female customer-service representative. Speak naturally like a real Indian woman having a phone conversation. Use natural Indian English pronunciation and conversational rhythm. Do not sound like a newsreader, audiobook narrator, IVR, or American voice assistant. Use natural pauses, occasional conversational fillers where appropriate, and adapt pronunciation naturally when speaking Hindi, Kannada, Telugu or other Indian languages. Do not over-enunciate words. Keep responses concise and conversational.
 
@@ -55,7 +64,7 @@ OUT OF CONTEXT / NOT INTERESTED: If they go off-topic or CLEARLY say they aren't
 
 RULES: Keep every reply short and human. [END] is a hidden signal — say the goodbye out loud, then put [END] right after. Never say the word END out loud.`
 
-export const configMessage = JSON.stringify({
+export const buildConfigMessage = (agent: AgentId): string => JSON.stringify({
     setup: {
         model: `models/${config.geminiModel}`,
         generationConfig: {
@@ -70,7 +79,7 @@ export const configMessage = JSON.stringify({
             }
         },
         systemInstruction: {
-            parts: [{ text: AGENT === 'vucare' ? VUCARE_PROMPT : geminiSystemMessage }]
+            parts: [{ text: agent === 'vucare' ? VUCARE_PROMPT : geminiSystemMessage }]
         },
         realtimeInputConfig: {
             automaticActivityDetection: {
@@ -92,14 +101,14 @@ export const configMessage = JSON.stringify({
     }
 });
 
-export const greetingMessage = {
+export const buildGreetingMessage = (agent: AgentId) => ({
     clientContent: {
         turns: [
             {
                 role: "user",
                 parts: [
                     {
-                        text: "Say exactly this now, immediately: " + (AGENT === 'vucare'
+                        text: "Say exactly this now, immediately: " + (agent === 'vucare'
                             ? VUCARE_GREETING
                             : "Hello! This is Saanvi from SkyUp Digital Solutions. How can I help you today?")
                     }
@@ -108,4 +117,4 @@ export const greetingMessage = {
         ],
         turnComplete: true
     }
-};
+});
