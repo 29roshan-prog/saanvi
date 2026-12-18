@@ -22,6 +22,35 @@ export const resetTranscript = () => { transcriptBuffer = []; };
 // interrupted by the caller's "hello".
 let greetingHoldUntil = 0;
 
+// ---- Barge-in guard (echo / noise gate) ----
+// While Saanvi is talking, her own voice echoes back on the phone line and the line
+// has background noise. Gemini heard that as "caller started talking" and cut her off.
+// So while she's speaking, caller audio quieter than BARGE_IN_RMS is replaced with
+// silence. A real person talking over her is louder than that and still interrupts.
+const BARGE_IN_RMS = Number(process.env.BARGE_IN_RMS) || 0.02;  // ~-34 dBFS; raise if she still cuts off, lower if callers can't interrupt
+const GATE_HANGOVER_MS = 700;   // once real speech is detected, let it all through for this long
+let playbackEndsAt = 0;         // estimated time Saanvi's queued audio finishes playing
+let botSpeakingUntil = 0;       // playbackEndsAt + echo tail
+let gateOpenUntil = 0;
+
+const rmsOf = (pcm: Buffer): number => {
+    const n = pcm.length >> 1;
+    if (!n) return 0;
+    let ss = 0;
+    for (let i = 0; i < n; i++) { const v = pcm.readInt16LE(i * 2) / 32768; ss += v * v; }
+    return Math.sqrt(ss / n);
+};
+
+/** Returns the caller audio to send to Gemini (unchanged, or silence while Saanvi talks over quiet noise). */
+const gateCallerAudio = (b64: string): string => {
+    const now = Date.now();
+    if (now >= botSpeakingUntil) return b64;          // Saanvi silent: pass everything
+    const pcm = Buffer.from(b64, 'base64');
+    if (rmsOf(pcm) >= BARGE_IN_RMS) gateOpenUntil = now + GATE_HANGOVER_MS;
+    if (now < gateOpenUntil) return b64;              // real speech: let the caller interrupt
+    return Buffer.alloc(pcm.length).toString('base64'); // echo / noise: send silence
+};
+
 // ---- Caller audio (FreJun -> Gemini): forward 16k PCM ----
 export const callStreamHandler = () => {
     const handler = async (message: StreamData): Promise<StreamHandlerResult> => {
@@ -36,7 +65,7 @@ export const callStreamHandler = () => {
                     const wsPayload = {
                         realtimeInput: {
                             audio: {
-                                data: data["data"]["audio_b64"],
+                                data: gateCallerAudio(data["data"]["audio_b64"]),
                                 mimeType: 'audio/pcm;rate=16000'
                             }
                         }
@@ -96,12 +125,19 @@ export const remoteStreamHandler = () => {
     let chunk_id = 1;
     const messageBuffer: Buffer[] = [];
     const audioProcessor = new AudioProcessor();
-    resetRemoteState = () => { messageBuffer.length = 0; audioProcessor.reset(); chunk_id = 1; };
+    resetRemoteState = () => {
+        messageBuffer.length = 0; audioProcessor.reset(); chunk_id = 1;
+        playbackEndsAt = 0; botSpeakingUntil = 0; gateOpenUntil = 0;
+    };
 
     function _flush_buffer() {
         const audioData = Buffer.concat(messageBuffer);
         const resampledAudio = audioProcessor.downsample(audioData);
         if (AUDIO_DEBUG) { dbgRaw.push(audioData); dbgOut.push(resampledAudio); }
+        // Gemini audio is 24 kHz 16-bit: bytes / 48 = ms of speech now queued for playback.
+        const ms = audioData.length / 48;
+        playbackEndsAt = Math.max(Date.now(), playbackEndsAt) + ms;
+        botSpeakingUntil = playbackEndsAt + 300; // +300 ms for line delay / echo tail
         const payload = JSON.stringify({
             "type": "audio",
             "audio_b64": resampledAudio.toString('base64'),
@@ -138,6 +174,7 @@ export const remoteStreamHandler = () => {
                         // flush its playback buffer, so Saanvi goes silent instantly.
                         console.debug("Interrupted by caller — clearing playback..");
                         messageBuffer.length = 0;
+                        playbackEndsAt = 0; botSpeakingUntil = 0; // playback cleared: she's no longer talking
                         audioProcessor.reset(); // +++ so the cut-off word's tail doesn't bleed into the next reply
                         return [JSON.stringify({ "type": "clear" }), StreamOP.RELAY];
                     }
