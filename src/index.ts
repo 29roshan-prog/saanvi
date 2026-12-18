@@ -1,27 +1,14 @@
-import http from 'http';
-import { createApp } from './app';
-import { config } from './core/config';
-import { handleUpgrade } from './utils/wsServer';
-import { getServerDomain } from './utils/ngrokUtils';
+// All companies Saanvi can call for. To add a company:
+//   1. Copy vucare.ts to <name>.ts and change only the company details and script.
+//   2. Import it below and add it to COMPANIES.
+// It then shows up on the dashboard automatically.
+import type { Company } from './saanvi';
+import { skyup } from './skyup';
+import { vucare } from './vucare';
 
-const initServer = async () => {
-    const app    = createApp();
-    const server = http.createServer(app);
+export const COMPANIES: Company[] = [skyup, vucare];
 
-    server.on('upgrade', handleUpgrade);
+export const findCompany = (id: string): Company | undefined => COMPANIES.find((c) => c.id === id);
 
-    process.on('SIGTERM', () => server.close(() => process.exit(0)));
-    process.on('SIGINT',  () => server.close(() => process.exit(0)));
-
-    server.listen(config.port, '0.0.0.0', () => {
-        console.log(`[${config.nodeEnv}] Server running on port ${config.port}`);
-
-        setTimeout(async () => {
-            const domain = await getServerDomain();
-            process.env.SERVER_DOMAIN = domain;
-            console.log(`[domain] ${domain || 'unknown'}`);
-        }, 3000);
-    });
-};
-
-initServer();
+export type { Company } from './saanvi';
+export { buildSaanviPrompt, greetingInstruction } from './saanvi';
