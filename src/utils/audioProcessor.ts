@@ -14,9 +14,12 @@
  */
 export class AudioProcessor {
     private readonly inputRate = 24000;
-    private readonly outputRate = 16000;
-    private readonly L = 2;   // upsample factor
-    private readonly M = 3;   // decimate factor  (24000 * 2 / 3 = 16000)
+    // FreJun PLAYS outbound audio at 8 kHz. Sending 16 kHz made Saanvi play at half
+    // speed, an octave too low (measured ~85-95 Hz pitch on a call) = deep, slow, robotic.
+    // Override with OUTBOUND_SAMPLE_RATE=16000 only if FreJun confirms 16k playback.
+    private readonly outputRate = Number(process.env.OUTBOUND_SAMPLE_RATE) === 16000 ? 16000 : 8000;
+    private readonly L = this.outputRate === 16000 ? 2 : 1; // upsample factor
+    private readonly M = 3;                                  // 24000*L/3 = outputRate
     private readonly headroom = 0.98; // guard against clamp distortion on loud peaks
 
     private readonly coeffs: Float64Array;
@@ -26,9 +29,10 @@ export class AudioProcessor {
     private opIndex = 0;   // running index of operating-rate samples (for decimation phase)
 
     constructor() {
-        const opRate = this.inputRate * this.L; // 48000 Hz
-        const cutoff = 7000;                     // below output Nyquist (8000 Hz)
-        this.coeffs = AudioProcessor.designLowpass(opRate, cutoff, 127, this.L);
+        const opRate = this.inputRate * this.L;              // 48000 (16k out) or 24000 (8k out)
+        const cutoff = this.outputRate === 16000 ? 7000 : 3500; // below output Nyquist
+        const taps = this.outputRate === 16000 ? 127 : 161;
+        this.coeffs = AudioProcessor.designLowpass(opRate, cutoff, taps, this.L);
         this.N = this.coeffs.length;
         this.hist = new Float64Array(this.N);
     }
