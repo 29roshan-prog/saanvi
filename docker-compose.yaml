@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    container_name: saanvi_standalone
+    ports:
+      - "8000:8000"
+    env_file: ".env"
+    restart: unless-stopped
+
+networks:
+  default:
+    name: saanvi-standalone

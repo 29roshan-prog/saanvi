@@ -1,0 +1,31 @@
+{
+  "name": "saanvi-standalone",
+  "version": "1.0.0",
+  "description": "Saanvi — standalone AI voice sales agent (FreJun + Gemini Live). Single-agent, no multi-tenant/Supabase.",
+  "license": "ISC",
+  "author": "SkyUp Digital Solutions",
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "nodemon src/index.ts",
+    "build": "tsc",
+    "serve": "node dist/index.js",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@frejun/teler": "^1.0.10",
+    "cors": "^2.8.6",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "ws": "^8.19.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.0.9",
+    "@types/ws": "^8.18.1",
+    "nodemon": "^3.1.11",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}
