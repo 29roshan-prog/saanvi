@@ -2,7 +2,8 @@ import { StreamData, StreamHandlerResult, StreamOP } from "@frejun/teler";
 import { remoteWsURL } from "./wsServer";
 import { WebSocket } from "ws";
 import { AudioProcessor } from "./audioProcessor";
-import { configMessage, greetingMessage } from "../core/geminiConfig";
+import { buildConfigMessage, buildGreetingMessage, normalizeAgent, DEFAULT_AGENT, AgentId } from "../core/geminiConfig";
+import { getCallAgent } from "../core/callState";
 import { markCallLive, touchCall, pushLine } from "../core/callState"; // +++ added
 
 const sendToGemini = (message: object) => {
@@ -12,6 +13,7 @@ const sendToGemini = (message: object) => {
 };
 
 let isConfSent = false;
+let currentAgent: AgentId = DEFAULT_AGENT; // agent of the call in progress
 // Timing of the call start, logged so you can see where pickup delay comes from.
 let callT0 = 0;
 let greetingLogged = false;
@@ -113,7 +115,9 @@ export const callStreamHandler = () => {
                     console.log(`[timing] config sent to Gemini, ${sinceStart()}`);
                     isConfSent = true;
                     greetingHoldUntil = Date.now() + 1500;
-                    return [configMessage, StreamOP.RELAY];
+                    currentAgent = normalizeAgent(getCallAgent()) ?? DEFAULT_AGENT;
+                    console.log(`[agent] this call uses: ${currentAgent}`);
+                    return [buildConfigMessage(currentAgent), StreamOP.RELAY];
                 }
             }
             return ['', StreamOP.PASS];
@@ -204,7 +208,7 @@ export const remoteStreamHandler = () => {
                 if (parsed?.setupComplete) {
                     console.log(`[timing] Gemini ready, ${sinceStart()}`);
                     console.log("Gemini configuration set");
-                    sendToGemini(greetingMessage);
+                    sendToGemini(buildGreetingMessage(currentAgent));
                 }
                 if (parsed?.serverContent) {
                     const serverContent = parsed.serverContent;
