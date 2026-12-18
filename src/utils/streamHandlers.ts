@@ -12,7 +12,14 @@ const sendToGemini = (message: object) => {
 };
 
 let isConfSent = false;
-export const resetConf = () => { isConfSent = false; greetingHoldUntil = 0; markCallLive(); }; // +++ added markCallLive()
+// Timing of the call start, logged so you can see where pickup delay comes from.
+let callT0 = 0;
+let greetingLogged = false;
+const sinceStart = () => `${Date.now() - callT0} ms after pickup`;
+export const resetConf = () => {
+    isConfSent = false; greetingHoldUntil = 0; markCallLive();
+    callT0 = Date.now(); greetingLogged = false;
+};
 
 let transcriptBuffer: string[] = [];
 export const getTranscript = () => transcriptBuffer.join('\n');
@@ -103,7 +110,7 @@ export const callStreamHandler = () => {
                     };
                     return [JSON.stringify(wsPayload), StreamOP.RELAY];
                 } else if (!isConfSent) {
-                    console.log('Configuration sent');
+                    console.log(`[timing] config sent to Gemini, ${sinceStart()}`);
                     isConfSent = true;
                     greetingHoldUntil = Date.now() + 1500;
                     return [configMessage, StreamOP.RELAY];
@@ -157,11 +164,22 @@ export const remoteStreamHandler = () => {
     const messageBuffer: Buffer[] = [];
     const audioProcessor = new AudioProcessor();
     resetRemoteState = () => {
-        messageBuffer.length = 0; audioProcessor.reset(); chunk_id = 1;
+        messageBuffer.length = 0; audioProcessor.reset(); chunk_id = 1; replyStarted = false;
         playbackEndsAt = 0; botSpeakingUntil = 0; gateOpenUntil = 0; clearHeld();
     };
 
+    // Send audio as soon as it arrives instead of waiting for 10 Gemini chunks:
+    // the first audio of each reply goes out immediately, then ~100 ms pieces.
+    const FLUSH_BYTES = 24000 * 2 * 0.1; // 100 ms of 24 kHz 16-bit audio
+    let replyStarted = false;            // has this reply already started playing?
+    const bufferedBytes = () => messageBuffer.reduce((n, b) => n + b.length, 0);
+
     function _flush_buffer() {
+        if (!greetingLogged && messageBuffer.length) {
+            greetingLogged = true;
+            console.log(`[timing] first Saanvi audio sent to caller, ${sinceStart()}`);
+        }
+        replyStarted = true;
         const audioData = Buffer.concat(messageBuffer);
         const resampledAudio = audioProcessor.downsample(audioData);
         if (AUDIO_DEBUG) { dbgRaw.push(audioData); dbgOut.push(resampledAudio); }
@@ -184,6 +202,7 @@ export const remoteStreamHandler = () => {
             if (typeof message === "string") {
                 const parsed = JSON.parse(message);
                 if (parsed?.setupComplete) {
+                    console.log(`[timing] Gemini ready, ${sinceStart()}`);
                     console.log("Gemini configuration set");
                     sendToGemini(greetingMessage);
                 }
@@ -206,6 +225,7 @@ export const remoteStreamHandler = () => {
                         console.debug("Interrupted by caller — clearing playback..");
                         messageBuffer.length = 0;
                         playbackEndsAt = 0; botSpeakingUntil = 0; // playback cleared: she's no longer talking
+                        replyStarted = false;
                         audioProcessor.reset(); // +++ so the cut-off word's tail doesn't bleed into the next reply
                         return [JSON.stringify({ "type": "clear" }), StreamOP.RELAY];
                     }
@@ -222,9 +242,12 @@ export const remoteStreamHandler = () => {
                     }
                     const turnDone = serverContent?.generationComplete || serverContent?.turnComplete;
                     if (turnDone) console.debug("Agent generation completed..");
-                    if (messageBuffer.length > 0 && (turnDone || messageBuffer.length >= 10)) {
-                        return [_flush_buffer(), StreamOP.RELAY];
+                    if (messageBuffer.length > 0 && (turnDone || !replyStarted || bufferedBytes() >= FLUSH_BYTES)) {
+                        const out = _flush_buffer();
+                        if (turnDone) replyStarted = false; // next reply starts immediately again
+                        return [out, StreamOP.RELAY];
                     }
+                    if (turnDone) replyStarted = false;
                 }
             }
             return ['', StreamOP.PASS];
