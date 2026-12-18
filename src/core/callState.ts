@@ -12,6 +12,7 @@ let startedAt = 0;   // when the caller picked up (media stream connected)
 let endedAt = 0;     // when the call ended
 let endCount = 0;    // goes up on every end, so the UI can tell "this call ended" (incl. no-answer)
 let dialedNumber = ''; // number of the call being placed, for the cost log
+let callAgent = '';    // agent chosen for the call being placed ('' = server default)
 
 const IDLE_END_MS = 6000; // no caller audio for 6s => call treated as ended
 
@@ -23,6 +24,8 @@ const end = (at: number) => {
 };
 
 export const setDialedNumber = (n: string) => { dialedNumber = n; };
+export const setCallAgent = (a: string) => { callAgent = a; };
+export const getCallAgent = () => callAgent;
 export const markCallLive = () => {
     lines = []; callStatus = 'live';
     startedAt = Date.now(); lastActivityAt = startedAt; endedAt = 0;
@@ -38,5 +41,5 @@ export const getCallState = () => {
         end(lastActivityAt); // the call really stopped when audio stopped
     }
     // serverNow lets the browser compute the timer without trusting its own clock.
-    return { status: callStatus, lines, startedAt, endedAt, endCount, serverNow: Date.now() };
+    return { status: callStatus, lines, startedAt, endedAt, endCount, agent: callAgent, serverNow: Date.now() };
 };
