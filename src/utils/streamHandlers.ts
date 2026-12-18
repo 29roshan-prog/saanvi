@@ -22,16 +22,24 @@ export const resetTranscript = () => { transcriptBuffer = []; };
 // interrupted by the caller's "hello".
 let greetingHoldUntil = 0;
 
-// ---- Barge-in guard (echo / noise gate) ----
-// While Saanvi is talking, her own voice echoes back on the phone line and the line
-// has background noise. Gemini heard that as "caller started talking" and cut her off.
-// So while she's speaking, caller audio quieter than BARGE_IN_RMS is replaced with
-// silence. A real person talking over her is louder than that and still interrupts.
-const BARGE_IN_RMS = Number(process.env.BARGE_IN_RMS) || 0.02;  // ~-34 dBFS; raise if she still cuts off, lower if callers can't interrupt
-const GATE_HANGOVER_MS = 700;   // once real speech is detected, let it all through for this long
+// ---- Barge-in guard (echo / noise filter) ----
+// Only active WHILE SAANVI IS TALKING. Her echo and line noise used to reach Gemini
+// and stop her mid-sentence. Now, while she talks, caller audio is HELD (not sent,
+// not muted) in a short buffer. If the caller keeps talking for BARGE_IN_MIN_MS, the
+// whole held phrase - including its first word - is sent at once and she stops.
+// Short noise, clicks, echo and quick "hmm"/"ok" are dropped instead.
+// When Saanvi is silent, every bit of caller audio is passed straight through.
+const SAMPLE_RATE_IN = 16000;
+const BARGE_IN_RMS = Number(process.env.BARGE_IN_RMS) || 0.01;        // loudness that counts as speech (~-40 dBFS)
+const BARGE_IN_MIN_MS = Number(process.env.BARGE_IN_MIN_MS) || 250;   // speech must last this long to interrupt
+const HOLD_MAX_MS = 600;        // how much caller audio we keep while deciding
+const GATE_HANGOVER_MS = 1200;  // once the caller is interrupting, pass everything for this long
 let playbackEndsAt = 0;         // estimated time Saanvi's queued audio finishes playing
 let botSpeakingUntil = 0;       // playbackEndsAt + echo tail
 let gateOpenUntil = 0;
+let held: Buffer[] = [];        // caller audio held while Saanvi talks
+let heldMs = 0;
+let loudMs = 0;                 // speech-level audio inside the held window
 
 const rmsOf = (pcm: Buffer): number => {
     const n = pcm.length >> 1;
@@ -40,15 +48,36 @@ const rmsOf = (pcm: Buffer): number => {
     for (let i = 0; i < n; i++) { const v = pcm.readInt16LE(i * 2) / 32768; ss += v * v; }
     return Math.sqrt(ss / n);
 };
+const msOf = (pcm: Buffer) => (pcm.length / 2) / SAMPLE_RATE_IN * 1000;
+const clearHeld = () => { held = []; heldMs = 0; loudMs = 0; };
+const releaseHeld = (extra?: Buffer): string => {
+    const out = Buffer.concat(extra ? [...held, extra] : held);
+    clearHeld();
+    return out.toString('base64');
+};
 
-/** Returns the caller audio to send to Gemini (unchanged, or silence while Saanvi talks over quiet noise). */
-const gateCallerAudio = (b64: string): string => {
+/** Returns base64 audio to send to Gemini now, or null to send nothing for this chunk. */
+const gateCallerAudio = (b64: string): string | null => {
     const now = Date.now();
-    if (now >= botSpeakingUntil) return b64;          // Saanvi silent: pass everything
     const pcm = Buffer.from(b64, 'base64');
-    if (rmsOf(pcm) >= BARGE_IN_RMS) gateOpenUntil = now + GATE_HANGOVER_MS;
-    if (now < gateOpenUntil) return b64;              // real speech: let the caller interrupt
-    return Buffer.alloc(pcm.length).toString('base64'); // echo / noise: send silence
+    const loud = rmsOf(pcm) >= BARGE_IN_RMS;
+
+    // Saanvi silent, or caller already interrupting: pass through (plus anything held).
+    if (now >= botSpeakingUntil || now < gateOpenUntil) {
+        if (loud) gateOpenUntil = Math.max(gateOpenUntil, now + GATE_HANGOVER_MS);
+        return held.length ? releaseHeld(pcm) : b64;
+    }
+
+    // Saanvi talking: hold the audio and decide.
+    held.push(pcm); heldMs += msOf(pcm);
+    loudMs = loud ? loudMs + msOf(pcm) : Math.max(0, loudMs - msOf(pcm) / 2);
+    while (heldMs > HOLD_MAX_MS && held.length > 1) { heldMs -= msOf(held.shift()!); }
+
+    if (loudMs >= BARGE_IN_MIN_MS) {            // sustained speech: real interruption
+        gateOpenUntil = now + GATE_HANGOVER_MS;
+        return releaseHeld();
+    }
+    return null;                                 // echo / noise / short "hmm": not sent
 };
 
 // ---- Caller audio (FreJun -> Gemini): forward 16k PCM ----
@@ -62,10 +91,12 @@ export const callStreamHandler = () => {
                     if (greetingHoldUntil && Date.now() < greetingHoldUntil) {
                         return ['', StreamOP.PASS];
                     }
+                    const audioOut = gateCallerAudio(data["data"]["audio_b64"]);
+                    if (audioOut === null) return ['', StreamOP.PASS];
                     const wsPayload = {
                         realtimeInput: {
                             audio: {
-                                data: gateCallerAudio(data["data"]["audio_b64"]),
+                                data: audioOut,
                                 mimeType: 'audio/pcm;rate=16000'
                             }
                         }
@@ -127,7 +158,7 @@ export const remoteStreamHandler = () => {
     const audioProcessor = new AudioProcessor();
     resetRemoteState = () => {
         messageBuffer.length = 0; audioProcessor.reset(); chunk_id = 1;
-        playbackEndsAt = 0; botSpeakingUntil = 0; gateOpenUntil = 0;
+        playbackEndsAt = 0; botSpeakingUntil = 0; gateOpenUntil = 0; clearHeld();
     };
 
     function _flush_buffer() {
