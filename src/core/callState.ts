@@ -1,6 +1,7 @@
 // src/core/callState.ts
-// Standalone call-state store. Imports NOTHING, so it cannot create an
-// import cycle between systemRouter <-> streamHandlers <-> wsServer.
+// Call-state store. Imports only costStore (which imports only Node built-ins),
+// so there is no import cycle with systemRouter / streamHandlers / wsServer.
+import { recordCall } from './costStore';
 
 type CallStatus = 'idle' | 'live' | 'ended';
 
@@ -10,16 +11,24 @@ let lines: string[] = [];
 let startedAt = 0;   // when the caller picked up (media stream connected)
 let endedAt = 0;     // when the call ended
 let endCount = 0;    // goes up on every end, so the UI can tell "this call ended" (incl. no-answer)
+let dialedNumber = ''; // number of the call being placed, for the cost log
 
 const IDLE_END_MS = 6000; // no caller audio for 6s => call treated as ended
 
-const end = (at: number) => { callStatus = 'ended'; endedAt = at; endCount++; };
+const end = (at: number) => {
+    const wasLive = callStatus === 'live';
+    callStatus = 'ended'; endedAt = at; endCount++;
+    // Bill the call from our own timer the moment it ends (once per call).
+    if (wasLive && startedAt) recordCall('', dialedNumber, (at - startedAt) / 1000);
+};
 
+export const setDialedNumber = (n: string) => { dialedNumber = n; };
 export const markCallLive = () => {
     lines = []; callStatus = 'live';
     startedAt = Date.now(); lastActivityAt = startedAt; endedAt = 0;
 };
-// FreJun call.completed webhook. Also fires for calls that were never answered.
+// Called when the media stream closes and on FreJun's call.completed webhook
+// (which also fires for calls that were never answered).
 export const markCallEnded = () => { end(callStatus === 'live' ? Date.now() : endedAt || Date.now()); };
 export const touchCall = () => { lastActivityAt = Date.now(); };
 export const pushLine = (line: string) => { lines.push(line); lastActivityAt = Date.now(); };
