@@ -81,7 +81,8 @@ const saveDebugAudio = () => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const raw = Buffer.concat(dbgRaw), out = Buffer.concat(dbgOut);
     fs.writeFileSync(`debug-audio/${stamp}-gemini-24k.wav`, Buffer.concat([wavHeader(raw.length, 24000), raw]));
-    fs.writeFileSync(`debug-audio/${stamp}-phone-16k.wav`, Buffer.concat([wavHeader(out.length, 16000), out]));
+    const outRate = Number(process.env.OUTBOUND_SAMPLE_RATE) === 16000 ? 16000 : 8000;
+    fs.writeFileSync(`debug-audio/${stamp}-phone-${outRate / 1000}k.wav`, Buffer.concat([wavHeader(out.length, outRate), out]));
     console.log(`[audio-debug] saved debug-audio/${stamp}-*.wav`);
     dbgRaw = []; dbgOut = [];
 };
