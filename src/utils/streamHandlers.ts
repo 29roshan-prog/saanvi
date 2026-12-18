@@ -11,11 +11,26 @@ const sendToGemini = (message: object) => {
 };
 
 let isConfSent = false;
-export const resetConf = () => { isConfSent = false; greetingHoldUntil = 0; };
+export const resetConf = () => { isConfSent = false; greetingHoldUntil = 0; markCallLive(); }; // +++ added markCallLive()
 
 let transcriptBuffer: string[] = [];
 export const getTranscript = () => transcriptBuffer.join('\n');
 export const resetTranscript = () => { transcriptBuffer = []; };
+
+// +++ added: live call state for the frontend /live-transcript endpoint
+type CallStatus = 'idle' | 'live' | 'ended';
+let callStatus: CallStatus = 'idle';
+let lastActivityAt = 0;
+const IDLE_END_MS = 6000; // no caller audio for 6s => call treated as ended
+
+export const markCallLive = () => { transcriptBuffer = []; callStatus = 'live'; lastActivityAt = Date.now(); };
+export const markCallEnded = () => { callStatus = 'ended'; };
+export const touchCall = () => { lastActivityAt = Date.now(); };
+export const getCallState = () => {
+    if (callStatus === 'live' && lastActivityAt && Date.now() - lastActivityAt > IDLE_END_MS) callStatus = 'ended';
+    return { status: callStatus, lines: transcriptBuffer };
+};
+// +++ end added
 
 // Hold caller audio for a moment right after config so the greeting isn't
 // interrupted by the caller's "hello".
@@ -28,6 +43,7 @@ export const callStreamHandler = () => {
             if (typeof message === "string") {
                 const data = JSON.parse(message);
                 if (remoteWsURL.readyState === WebSocket.OPEN && data["type"] === "audio") {
+                    touchCall(); // +++ added: keep the call marked 'live' while caller audio flows
                     if (greetingHoldUntil && Date.now() < greetingHoldUntil) {
                         return ['', StreamOP.PASS];
                     }
