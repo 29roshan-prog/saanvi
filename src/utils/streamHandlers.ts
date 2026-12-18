@@ -3,6 +3,7 @@ import { remoteWsURL } from "./wsServer";
 import { WebSocket } from "ws";
 import { AudioProcessor } from "./audioProcessor";
 import { configMessage, greetingMessage } from "../core/geminiConfig";
+import { markCallLive, touchCall, pushLine } from "../core/callState"; // +++ added
 
 const sendToGemini = (message: object) => {
     if (remoteWsURL.readyState === WebSocket.OPEN) {
@@ -16,21 +17,6 @@ export const resetConf = () => { isConfSent = false; greetingHoldUntil = 0; mark
 let transcriptBuffer: string[] = [];
 export const getTranscript = () => transcriptBuffer.join('\n');
 export const resetTranscript = () => { transcriptBuffer = []; };
-
-// +++ added: live call state for the frontend /live-transcript endpoint
-type CallStatus = 'idle' | 'live' | 'ended';
-let callStatus: CallStatus = 'idle';
-let lastActivityAt = 0;
-const IDLE_END_MS = 6000; // no caller audio for 6s => call treated as ended
-
-export const markCallLive = () => { transcriptBuffer = []; callStatus = 'live'; lastActivityAt = Date.now(); };
-export const markCallEnded = () => { callStatus = 'ended'; };
-export const touchCall = () => { lastActivityAt = Date.now(); };
-export const getCallState = () => {
-    if (callStatus === 'live' && lastActivityAt && Date.now() - lastActivityAt > IDLE_END_MS) callStatus = 'ended';
-    return { status: callStatus, lines: transcriptBuffer };
-};
-// +++ end added
 
 // Hold caller audio for a moment right after config so the greeting isn't
 // interrupted by the caller's "hello".
@@ -102,8 +88,14 @@ export const remoteStreamHandler = () => {
                 if (parsed?.serverContent) {
                     const serverContent = parsed.serverContent;
 
-                    if (serverContent?.inputTranscription?.text) transcriptBuffer.push('CALLER: ' + serverContent.inputTranscription.text);
-                    if (serverContent?.outputTranscription?.text) transcriptBuffer.push('SAANVI: ' + serverContent.outputTranscription.text);
+                    if (serverContent?.inputTranscription?.text) {
+                        transcriptBuffer.push('CALLER: ' + serverContent.inputTranscription.text);
+                        pushLine('CALLER: ' + serverContent.inputTranscription.text); // +++ added
+                    }
+                    if (serverContent?.outputTranscription?.text) {
+                        transcriptBuffer.push('SAANVI: ' + serverContent.outputTranscription.text);
+                        pushLine('SAANVI: ' + serverContent.outputTranscription.text); // +++ added
+                    }
 
                     if (serverContent?.modelTurn?.parts) {
                         for (const part of serverContent.modelTurn.parts) {
