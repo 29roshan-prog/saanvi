@@ -4,6 +4,7 @@ import { Socket } from 'net';
 import { StreamConnector, StreamType } from '@frejun/teler';
 import { callStreamHandler, remoteStreamHandler, resetConf, resetRemoteAudio, resetTranscript } from './streamHandlers';
 import { config as cfg } from '../core/config';
+import { markCallEnded } from '../core/callState';
 
 export const wss = new WebSocketServer({ noServer: true });
 
@@ -23,7 +24,7 @@ wss.on('connection', async (callWs: WebSocket) => {
     resetConf();
     resetTranscript();
     resetRemoteAudio();
-    callWs.on('close', () => resetRemoteAudio()); // also writes the debug WAVs when AUDIO_DEBUG=1
+    callWs.on('close', () => { markCallEnded(); resetRemoteAudio(); }); // hang-up: end + bill the call now // also writes the debug WAVs when AUDIO_DEBUG=1
     remoteWsURL = await connector.bridgeStream(callWs as any);
 });
 
