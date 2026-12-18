@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { config } from '../../core/config';
 import { Client, CallFlow } from "@frejun/teler";
+import { setDialedNumber } from '../../core/callState';
 
 export const callRouter = Router();
 
@@ -15,6 +16,7 @@ callRouter.post('/initiate-call', async (req: Request, res: Response) => {
         const { fromNumber, toNumber, record } = req.body;
         if (!toNumber) return res.status(400).json({ message: 'toNumber required' });
 
+        setDialedNumber(String(toNumber)); // so the cost log shows who was called
         const client = new Client(config.telerKey);
         const call = await client.calls.create({
             from_number: fromNumber || process.env.FREJUN_FROM_NUMBER,
