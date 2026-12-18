@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { config } from '../../core/config';
 import { Client, CallFlow } from "@frejun/teler";
-import { setDialedNumber } from '../../core/callState';
+import { setDialedNumber, setCallAgent } from '../../core/callState';
+import { normalizeAgent, DEFAULT_AGENT } from '../../core/geminiConfig';
 
 export const callRouter = Router();
 
@@ -13,10 +14,13 @@ export const getMediaStreamURL    = () => `wss://${process.env.SERVER_DOMAIN}/ap
 // call media to our /flow (which points FreJun at our media-stream WS).
 callRouter.post('/initiate-call', async (req: Request, res: Response) => {
     try {
-        const { fromNumber, toNumber, record } = req.body;
+        const { fromNumber, toNumber, record, agent } = req.body;
         if (!toNumber) return res.status(400).json({ message: 'toNumber required' });
 
         setDialedNumber(String(toNumber)); // so the cost log shows who was called
+        const chosen = normalizeAgent(agent) ?? DEFAULT_AGENT;
+        setCallAgent(chosen);
+        console.log(`[agent] calling ${toNumber} as: ${chosen}`);
         const client = new Client(config.telerKey);
         const call = await client.calls.create({
             from_number: fromNumber || process.env.FREJUN_FROM_NUMBER,
