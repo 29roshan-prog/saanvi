@@ -14,12 +14,18 @@ const sendToGemini = (message: object) => {
 
 let isConfSent = false;
 let currentAgent: AgentId = DEFAULT_AGENT; // agent of the call in progress
+const markGreetingDone = () => {
+    if (greetingDone || !greetingHoldUntil) return;
+    greetingDone = true;
+    const wait = Math.max(0, botSpeakingUntil - Date.now());
+    console.log(`[timing] greeting generated, ${sinceStart()} - ears open in ~${wait} ms (when it finishes playing)`);
+};
 // Timing of the call start, logged so you can see where pickup delay comes from.
 let callT0 = 0;
 let greetingLogged = false;
 const sinceStart = () => `${Date.now() - callT0} ms after pickup`;
 export const resetConf = () => {
-    isConfSent = false; greetingHoldUntil = 0; markCallLive();
+    isConfSent = false; greetingHoldUntil = 0; greetingDone = false; earsLatched = false; markCallLive();
     callT0 = Date.now(); greetingLogged = false;
 };
 
@@ -27,9 +33,22 @@ let transcriptBuffer: string[] = [];
 export const getTranscript = () => transcriptBuffer.join('\n');
 export const resetTranscript = () => { transcriptBuffer = []; };
 
-// Hold caller audio for a moment right after config so the greeting isn't
-// interrupted by the caller's "hello".
-let greetingHoldUntil = 0;
+// "Ears closed" during the greeting: caller audio is NOT sent to Gemini until
+// Saanvi's greeting has been fully generated AND has finished playing on the
+// phone. So an early "hello" can't interrupt or stall her greeting.
+// Safety cap: ears open after GREETING_MAX_MS even if the greeting never came.
+const GREETING_MAX_MS = 15000;
+let greetingHoldUntil = 0;   // safety cap time
+let greetingDone = false;    // greeting fully generated
+let earsLatched = false;     // once open, they stay open for the rest of the call
+const earsOpen = (now: number): boolean => {
+    if (earsLatched) return true;
+    if (now >= greetingHoldUntil || (greetingDone && now >= botSpeakingUntil)) {
+        earsLatched = true;
+        console.log(`[timing] ears open (greeting finished), ${sinceStart()}`);
+    }
+    return earsLatched;
+};
 
 // ---- Barge-in guard (echo / noise filter) ----
 // Only active WHILE SAANVI IS TALKING. Her echo and line noise used to reach Gemini
@@ -97,8 +116,8 @@ export const callStreamHandler = () => {
                 const data = JSON.parse(message);
                 if (remoteWsURL.readyState === WebSocket.OPEN && data["type"] === "audio") {
                     touchCall(); // +++ added: keep the call marked 'live' while caller audio flows
-                    if (greetingHoldUntil && Date.now() < greetingHoldUntil) {
-                        return ['', StreamOP.PASS];
+                    if (greetingHoldUntil && !earsOpen(Date.now())) {
+                        return ['', StreamOP.PASS]; // ears closed until the greeting finishes
                     }
                     const audioOut = gateCallerAudio(data["data"]["audio_b64"]);
                     if (audioOut === null) return ['', StreamOP.PASS];
@@ -114,7 +133,7 @@ export const callStreamHandler = () => {
                 } else if (!isConfSent) {
                     console.log(`[timing] config sent to Gemini, ${sinceStart()}`);
                     isConfSent = true;
-                    greetingHoldUntil = Date.now() + 1500;
+                    greetingHoldUntil = Date.now() + GREETING_MAX_MS; greetingDone = false; earsLatched = false;
                     currentAgent = normalizeAgent(getCallAgent()) ?? DEFAULT_AGENT;
                     console.log(`[agent] this call uses: ${currentAgent}`);
                     return [buildConfigMessage(currentAgent), StreamOP.RELAY];
@@ -249,9 +268,10 @@ export const remoteStreamHandler = () => {
                     if (messageBuffer.length > 0 && (turnDone || !replyStarted || bufferedBytes() >= FLUSH_BYTES)) {
                         const out = _flush_buffer();
                         if (turnDone) replyStarted = false; // next reply starts immediately again
+                        if (turnDone) markGreetingDone();
                         return [out, StreamOP.RELAY];
                     }
-                    if (turnDone) replyStarted = false;
+                    if (turnDone) { replyStarted = false; markGreetingDone(); }
                 }
             }
             return ['', StreamOP.PASS];
